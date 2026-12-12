@@ -117,7 +117,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dfuchss/actions/tauri-setup@tauri-workflows
+      - uses: dfuchss/actions/tauri-setup@main
         with:
           cache-key: ${{ inputs.debug && 'debug-' || '' }}${{ matrix.target }}
           targets: ${{ matrix.target }}
@@ -171,7 +171,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dfuchss/actions/tauri-setup@tauri-workflows
+      - uses: dfuchss/actions/tauri-setup@main
         with:
           cache-key: ${{ inputs.debug && 'debug-' || '' }}${{ matrix.arch }}-unknown-linux-gnu
           tauri-cli: 'true'
@@ -230,7 +230,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dfuchss/actions/tauri-setup@tauri-workflows
+      - uses: dfuchss/actions/tauri-setup@main
         with:
           cache-key: ${{ inputs.debug && 'debug-' || '' }}x86_64-pc-windows-msvc
           targets: x86_64-pc-windows-msvc
@@ -259,7 +259,7 @@ jobs:
           retention-days: ${{ inputs.debug && 14 || 0 }}
 
   release:
-    name: ${{ inputs.publish && 'Publish release' || 'Prepare release' }}
+    name: Release
     needs: [version, build-macos, build-linux, build-windows]
     if: ${{ !inputs.debug }}
     runs-on: ubuntu-latest
