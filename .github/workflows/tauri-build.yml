@@ -1,0 +1,324 @@
+name: Tauri build
+
+# Builds unsigned macOS bundles for Apple silicon and Intel, Linux AppImages and plain binaries for x86_64 and
+# aarch64 and a Windows x86_64 executable of a Tauri app.
+#
+# - debug: debug builds with a "-debug" suffix, kept for two weeks as workflow artifacts; never published.
+# - otherwise a release: the version must match the tag (when run from one; else the tag is v<version>), the release
+#   job writes SHA256SUMS and the release notes (CHANGELOG section plus install template) and
+#   - with publish: creates the GitHub Release (the calling job must grant contents: write),
+#   - without: uploads everything as one workflow artifact (a dry run).
+#
+# The asset names (<slug>-macos-arm64.zip, ..., SHA256SUMS) are what the in-app updaters download; keep them.
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: Cargo package of the app (its binary has the same name).
+        type: string
+        required: true
+      slug:
+        description: Prefix of the asset names (default the package).
+        type: string
+        default: ''
+      app-name:
+        description: Product name of the app (the macOS bundle <app-name>.app and the release title).
+        type: string
+        required: true
+      bundle-id:
+        description: Expected bundle identifier of the macOS bundle.
+        type: string
+        required: true
+      app-dir:
+        description: Directory of the Tauri app (tauri.conf.json); its build output is in target/ of the repository.
+        type: string
+        default: app/src-tauri
+      extra-packages:
+        description: Extra space separated apt packages for the Linux builds (for example GStreamer plugins).
+        type: string
+        default: ''
+      appimage-check:
+        description: Optional script in the caller's repository that checks the built AppImage (given as argument).
+        type: string
+        default: ''
+      debug:
+        description: Debug builds, uploaded as workflow artifacts only.
+        type: boolean
+        default: false
+      publish:
+        description: Create the GitHub Release (ignored for debug builds).
+        type: boolean
+        default: false
+      install-template:
+        description: Markdown appended to the release notes; {{version}} and {{tag}} are replaced.
+        type: string
+        default: .github/release-install.md
+
+# A new push to a branch or pull request cancels the debug builds of the previous one; releases run to the end.
+concurrency:
+  group: tauri-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ inputs.debug }}
+
+# No workflow-wide permissions: the release job inherits those of the calling job (contents: write to publish).
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        # rustup reads rust-toolchain.toml.
+        run: rustup show active-toolchain || rustup toolchain install
+      # The version lives only in Cargo.toml; tauri.conf.json inherits it.
+      - id: version
+        name: Tag matches the Cargo version
+        env:
+          PACKAGE: ${{ inputs.package }}
+          APP_DIR: ${{ inputs.app-dir }}
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r --arg package "${PACKAGE}" '.packages[] | select(.name == $package) | .version')"
+          if [ -z "${version}" ]; then
+            echo "::error::No Cargo package ${PACKAGE}"
+            exit 1
+          fi
+          tag="v${version}"
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "${tag}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match the Cargo version ${version}"
+            exit 1
+          fi
+          if jq -e 'has("version")' "${APP_DIR}/tauri.conf.json" > /dev/null; then
+            echo "::error::tauri.conf.json must not set its own version"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    name: Build macOS ${{ matrix.arch }}
+    needs: version
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: arm64
+          - target: x86_64-apple-darwin
+            arch: x86_64
+    env:
+      ASSET: ${{ inputs.slug || inputs.package }}-macos-${{ matrix.arch }}${{ inputs.debug && '-debug' || '' }}.zip
+      PROFILE: ${{ inputs.debug && 'debug' || 'release' }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dfuchss/actions/tauri-setup@main
+        with:
+          cache-key: ${{ inputs.debug && 'debug-' || '' }}${{ matrix.target }}
+          targets: ${{ matrix.target }}
+          tauri-cli: 'true'
+      - name: Build the app bundle
+        working-directory: ${{ inputs.app-dir }}
+        run: cargo tauri build ${{ inputs.debug && '--debug' || '' }} --target ${{ matrix.target }} --bundles app
+      - name: Check and zip the bundle
+        env:
+          APP_NAME: ${{ inputs.app-name }}
+          BUNDLE_ID: ${{ inputs.bundle-id }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          app="target/${TARGET}/${PROFILE}/bundle/macos/${APP_NAME}.app"
+          plist="$app/Contents/Info.plist"
+          bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")"
+          if [ "${bundle_version}" != "${VERSION}" ] || [ "${bundle_id}" != "${BUNDLE_ID}" ]; then
+            echo "::error::Bundle ${bundle_id} ${bundle_version} does not match ${BUNDLE_ID} ${VERSION}"
+            exit 1
+          fi
+          mkdir dist
+          # ditto keeps the bundle structure, modes and symbolic links.
+          ditto -c -k --keepParent "$app" "dist/${ASSET}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ASSET }}
+          path: dist/${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.debug && 14 || 0 }}
+
+  build-linux:
+    name: Build Linux ${{ matrix.arch }}
+    needs: version
+    # The AppImage bundles the runner's WebKitGTK and GTK, the plain binary links the system's; both need at
+    # least the runner's glibc. Both runners are pinned to the oldest Ubuntu release supported (24.04), so that
+    # ubuntu-latest moving to a newer release does not raise the glibc floor.
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    env:
+      ASSET: ${{ inputs.slug || inputs.package }}-linux-${{ matrix.arch }}${{ inputs.debug && '-debug' || '' }}
+      PROFILE: ${{ inputs.debug && 'debug' || 'release' }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dfuchss/actions/tauri-setup@main
+        with:
+          cache-key: ${{ inputs.debug && 'debug-' || '' }}${{ matrix.arch }}-unknown-linux-gnu
+          tauri-cli: 'true'
+          linux-packages: 'true'
+          # patchelf and file are run by linuxdeploy while building the AppImage.
+          extra-packages: patchelf file ${{ inputs.extra-packages }}
+      - name: Build the AppImage
+        working-directory: ${{ inputs.app-dir }}
+        run: cargo tauri build ${{ inputs.debug && '--debug' || '' }} --bundles appimage
+      - name: Check and rename the AppImage and the binary
+        env:
+          PACKAGE: ${{ inputs.package }}
+          APPIMAGE_CHECK: ${{ inputs.appimage-check }}
+          STRIP: ${{ inputs.debug && '-s' || '' }}
+        run: |
+          built_images=(target/"${PROFILE}"/bundle/appimage/"${PACKAGE}"_"${VERSION}"_*.AppImage)
+          if [ "${#built_images[@]}" -ne 1 ] || [ ! -f "${built_images[0]}" ]; then
+            echo "::error::Expected one AppImage, found: ${built_images[*]}"
+            exit 1
+          fi
+          if [ -n "${APPIMAGE_CHECK}" ]; then
+            "${APPIMAGE_CHECK}" "${built_images[0]}"
+          fi
+          mkdir dist
+          # The plain binary of the same build; it uses the system's WebKitGTK and GTK. Debug binaries are stripped.
+          # shellcheck disable=SC2086
+          install -m 755 ${STRIP} "target/${PROFILE}/${PACKAGE}" "dist/${ASSET}"
+          mv "${built_images[0]}" "dist/${ASSET}.AppImage"
+          chmod 755 "dist/${ASSET}.AppImage"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ASSET }}.AppImage
+          path: dist/${{ env.ASSET }}.AppImage
+          if-no-files-found: error
+          retention-days: ${{ inputs.debug && 14 || 0 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ASSET }}
+          path: dist/${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.debug && 14 || 0 }}
+
+  build-windows:
+    name: Build Windows x86_64
+    needs: version
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        # Git Bash, like the scripts expect.
+        shell: bash
+    env:
+      ASSET: ${{ inputs.slug || inputs.package }}-windows-x86_64${{ inputs.debug && '-debug' || '' }}.exe
+      PROFILE: ${{ inputs.debug && 'debug' || 'release' }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dfuchss/actions/tauri-setup@main
+        with:
+          cache-key: ${{ inputs.debug && 'debug-' || '' }}x86_64-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc
+          tauri-cli: 'true'
+      # Only the executable: the apps ship on Windows as one portable file.
+      - name: Build the executable
+        working-directory: ${{ inputs.app-dir }}
+        run: cargo tauri build ${{ inputs.debug && '--debug' || '' }} --no-bundle
+      - name: Check and rename the executable
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          exe="target/${PROFILE}/${PACKAGE}.exe"
+          product_version="$(powershell.exe -NoProfile -Command "(Get-Item '${exe}').VersionInfo.ProductVersion" | tr -d '\r')"
+          if [ "${product_version}" != "${VERSION}" ]; then
+            echo "::error::Executable version ${product_version} does not match ${VERSION}"
+            exit 1
+          fi
+          mkdir dist
+          mv "${exe}" "dist/${ASSET}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ASSET }}
+          path: dist/${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.debug && 14 || 0 }}
+
+  release:
+    name: Release
+    needs: [version, build-macos, build-linux, build-windows]
+    if: ${{ !inputs.debug }}
+    runs-on: ubuntu-latest
+    env:
+      SLUG: ${{ inputs.slug || inputs.package }}
+      TAG: ${{ needs.version.outputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write checksums
+        working-directory: dist
+        run: |
+          sha256sum "${SLUG}"-macos-arm64.zip "${SLUG}"-macos-x86_64.zip "${SLUG}"-linux-x86_64 "${SLUG}"-linux-aarch64 \
+            "${SLUG}"-linux-aarch64.AppImage "${SLUG}"-linux-x86_64.AppImage "${SLUG}"-windows-x86_64.exe > SHA256SUMS
+          cat SHA256SUMS
+      # The CHANGELOG.md section of the version (headings "## X.Y.Z" or "## [X.Y.Z] - date", up to the next heading
+      # or the link references), then the install template.
+      - name: Build release notes
+        env:
+          INSTALL_TEMPLATE: ${{ inputs.install-template }}
+        run: |
+          section="$(awk -v v="${VERSION}" '
+            /^## / { if (found) exit; t = $2; gsub(/[\[\]]/, "", t); if (t == v) { found = 1; next } }
+            found && /^\[[^]]+\]: / { exit }
+            found { print }
+          ' CHANGELOG.md)"
+          # Trim leading and trailing blank lines.
+          section="$(printf '%s\n' "${section}" | sed -e '/./,$!d' | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}')"
+          if [[ -z "${section//[[:space:]]/}" ]]; then
+            echo "::error::No (or empty) '## ${VERSION}' section in CHANGELOG.md"
+            exit 1
+          fi
+          {
+            printf '%s\n\n---\n\n' "${section}"
+            sed -e "s/{{version}}/${VERSION}/g" -e "s/{{tag}}/${TAG}/g" "${INSTALL_TEMPLATE}"
+          } > release-notes.md
+          cat release-notes.md
+      - name: Create the GitHub Release
+        if: inputs.publish
+        env:
+          APP_NAME: ${{ inputs.app-name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${TAG}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${APP_NAME} ${VERSION}" \
+            --notes-file release-notes.md \
+            --verify-tag \
+            --latest
+      - name: Keep the release files
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ env.TAG }}
+          path: |
+            dist
+            release-notes.md
+          if-no-files-found: error

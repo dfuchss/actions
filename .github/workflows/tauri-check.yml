@@ -1,0 +1,98 @@
+name: Tauri check
+
+# Runs the caller's scripts/check.sh on macOS, Linux and Windows. Changes that touch only documentation skip the
+# checks; skipped jobs count as passed for required checks, so docs pull requests are not blocked.
+on:
+  workflow_call:
+    inputs:
+      docs-pattern:
+        description: Extended regular expression for the changed paths that do not need the checks.
+        type: string
+        default: '^(docs/|\.github/workflows/docs\.yml$|\.github/release-install\.md$|[^/]+\.md$|LICENSE$)'
+      extra-packages:
+        description: Extra space separated apt packages for the Linux check.
+        type: string
+        default: ''
+    outputs:
+      code:
+        description: '"true" if the change touches more than documentation (the checks ran).'
+        value: ${{ jobs.changes.outputs.code }}
+
+permissions:
+  contents: read
+
+# A new push to a branch or pull request cancels the checks of the previous one.
+concurrency:
+  group: tauri-check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        name: Compare with the base
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          DOCS_PATTERN: ${{ inputs.docs-pattern }}
+        run: |
+          # A new branch, a tag, a manual run or an unknown base: check everything.
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BASE" HEAD)"
+          printf '%s\n' "$changed"
+          code_changes="$(printf '%s\n' "$changed" | grep -v '^$' | grep -vE "$DOCS_PATTERN" || true)"
+          if [ -n "$code_changes" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  check-macos:
+    name: Check macOS arm64
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dfuchss/actions/tauri-setup@main
+      - name: Run checks
+        run: scripts/check.sh
+
+  check-linux:
+    name: Check Linux x86_64
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    # The oldest Ubuntu LTS the release builds on, so that its packages are what the release is checked with.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dfuchss/actions/tauri-setup@main
+        with:
+          linux-packages: 'true'
+          extra-packages: ${{ inputs.extra-packages }}
+      - name: Run checks
+        run: scripts/check.sh
+
+  check-windows:
+    name: Check Windows x86_64
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        # Git Bash, like the scripts expect.
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dfuchss/actions/tauri-setup@main
+      - name: Run checks
+        run: scripts/check.sh
