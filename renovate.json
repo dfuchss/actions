@@ -1,0 +1,23 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "minimumReleaseAge": "7 days",
+  "packageRules": [
+    {
+      "description": "Automerge non-major updates",
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "The Linux runners stay on the oldest supported Ubuntu LTS: the AppImage needs at least the build machine's glibc",
+      "matchDatasources": ["github-runners"],
+      "matchDepNames": ["ubuntu"],
+      "enabled": false
+    },
+    {
+      "description": "The workflows use this repository's own actions at main on purpose; never pin them",
+      "matchPackageNames": ["dfuchss/actions", "dfuchss/actions/**"],
+      "enabled": false
+    }
+  ]
+}

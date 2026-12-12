@@ -1,41 +1,44 @@
 name: Documentation
 
+# Mirrors docs/ into the repository's GitHub wiki: Home.md is the start page, _Sidebar.md the navigation. The wiki's
+# own content is replaced on every run, so edit the pages in docs/. Links to the repository use the placeholder
+# <<REPO>>. Needs the secret PAT_TOKEN (callers pass it with "secrets: inherit").
 on:
   push:
-    branches: 
+    branches:
       - main
     paths:
       - 'docs/**'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      PAT_TOKEN:
+        description: Personal access token that can push to the wiki.
+        required: true
+
+permissions:
+  contents: read
 
 jobs:
-  docs:
+  wiki:
+    name: Publish wiki
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-        with:
-          token: ${{ secrets.PAT_TOKEN }}
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The wiki is a repository of its own; GITHUB_TOKEN cannot push to it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository }}.wiki
           path: wiki
           token: ${{ secrets.PAT_TOKEN }}
-          
-      - name: Remove contents in Wiki
-        working-directory: wiki
-        run: ls -A1 | grep -v '.git' | xargs rm -r
-      
-      - name: Copy Wiki from Docs folder
-        run: cp -r ./docs/. ./wiki
-
-      - name: Set Repository in Docs
-        shell: bash
+      - name: Replace the wiki pages
         run: |
-          cd wiki
-          find . | grep .md | xargs sed -i "s|<<REPO>>|${{ github.repository }}|g"
-          
-      - name: Deploy 🚀
-        uses: stefanzweifel/git-auto-commit-action@v7
+          find wiki -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -R docs/. wiki/
+          find wiki -name '*.md' -not -path 'wiki/.git/*' -exec sed -i "s|<<REPO>>|${GITHUB_REPOSITORY}|g" {} +
+      - name: Push the wiki
+        uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c # v7.2.1
         with:
           repository: wiki
+          commit_message: Update the wiki from ${{ github.sha }}

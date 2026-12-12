@@ -1,0 +1,57 @@
+name: Set up a Tauri app
+description: >-
+  Rust toolchain (from the caller's rust-toolchain.toml), build cache, Trunk and optionally the Tauri CLI and the
+  Linux system packages Tauri needs. The caller checks out first.
+inputs:
+  cache-key:
+    description: Extra key for the Rust cache (for example the target triple).
+    default: ''
+  targets:
+    description: Extra space separated Rust targets to add (cross targets of release jobs).
+    default: ''
+  tauri-cli:
+    description: Install the Tauri CLI ("true" or "false").
+    default: 'false'
+  linux-packages:
+    description: Install the system packages Tauri needs on Linux ("true" or "false").
+    default: 'false'
+  extra-packages:
+    description: Extra space separated apt packages to install with the Linux system packages.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install system packages
+      if: inputs.linux-packages == 'true'
+      shell: bash
+      env:
+        EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+      run: |
+        sudo apt-get update
+        # shellcheck disable=SC2086
+        sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev ${EXTRA_PACKAGES}
+    - name: Install Rust
+      shell: bash
+      env:
+        EXTRA_TARGETS: ${{ inputs.targets }}
+      run: |
+        # rustup reads rust-toolchain.toml (version, components, wasm target).
+        rustup show active-toolchain || rustup toolchain install
+        if [ -n "${EXTRA_TARGETS}" ]; then
+          # shellcheck disable=SC2086
+          rustup target add ${EXTRA_TARGETS}
+        fi
+        rustc --version
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        key: ${{ inputs.cache-key }}
+    # install-action 2.91.0 or newer: older ones call unzip, which newer Windows runner images lack.
+    - name: Install Trunk
+      uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      with:
+        tool: trunk@0.22.2
+    - name: Install the Tauri CLI
+      if: inputs.tauri-cli == 'true'
+      uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      with:
+        tool: tauri-cli@2.13.0
