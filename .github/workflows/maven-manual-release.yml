@@ -46,14 +46,41 @@ jobs:
           id: jve
           shell: bash
           run: |
-            for expr in maven.compiler.target maven.compiler.release java.version; do
-              v=$(mvn -B -q -N help:evaluate -DforceStdout -Dexpression="$expr" 2>/dev/null || true)
-              v=${v#1.}
+            exprs="maven.compiler.target maven.compiler.release java.version"
+            emit() {
+              v=${1#1.}
               if [[ "$v" =~ ^[0-9]+ ]]; then
                 echo "java_major_version=${BASH_REMATCH[0]}" >> "$GITHUB_OUTPUT"
+                echo "Java version: ${BASH_REMATCH[0]} ($2)"
                 exit 0
               fi
+            }
+            # Read the properties of the root POM directly: needs no network access.
+            v=$(python3 - $exprs <<'PY'
+            import re, sys, xml.etree.ElementTree as ET
+            props = {}
+            for el in ET.parse("pom.xml").getroot():
+                if el.tag.rsplit("}", 1)[-1] == "properties":
+                    props = {p.tag.rsplit("}", 1)[-1]: (p.text or "").strip() for p in el}
+            for name in sys.argv[1:]:
+                v = props.get(name, "")
+                for _ in range(10):
+                    v = re.sub(r"\$\{([^}]+)\}", lambda m: props.get(m.group(1), m.group(0)), v)
+                if re.match(r"(1\.)?\d+", v):
+                    print(v)
+                    break
+            PY
+            )
+            emit "$v" "pom.xml"
+            # Inherited from a parent POM: ask Maven, and show its output if that fails.
+            log=$(mktemp)
+            for expr in $exprs; do
+              v=$(mvn -B -q -N help:evaluate -DforceStdout -Dexpression="$expr" 2>>"$log") || cat <<<"$v" >> "$log"
+              emit "$v" "mvn help:evaluate"
             done
+            echo "::group::Maven output"
+            cat "$log"
+            echo "::endgroup::"
             echo "::error::Could not determine the Java version from the POM"
             exit 1
           
