@@ -10,6 +10,9 @@ Composite action used by the workflows below (after checkout): Rust from `rust-t
 | `tauri-cli` | `'false'` | Install the Tauri CLI |
 | `linux-packages` | `'false'` | Install the packages Tauri needs on Linux |
 | `extra-packages` | `''` | Extra apt packages (with `linux-packages`) |
+| `debug` | `'false'` | For debug builds: build the UI (always release profile) without LTO |
+
+Only runs on the default branch save the Rust cache; pull requests and tags restore it.
 
 ## tauri-check.yml
 Runs `scripts/check.sh` as the jobs "Check macOS arm64", "Check Linux x86_64" (Ubuntu 24.04) and "Check Windows x86_64" (Git Bash). Changes that touch only paths matching `docs-pattern` skip them (skipped jobs count as passed for required checks); the output `code` says whether they ran. In the caller the check names become `<job id> / Check macOS arm64` and so on. Inputs: `docs-pattern`, `extra-packages` (for the Linux check).

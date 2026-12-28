@@ -120,6 +120,7 @@ jobs:
       - uses: dfuchss/actions/tauri-setup@main
         with:
           cache-key: ${{ inputs.debug && 'debug-' || '' }}${{ matrix.target }}
+          debug: ${{ inputs.debug }}
           targets: ${{ matrix.target }}
           tauri-cli: 'true'
       - name: Build the app bundle
@@ -186,6 +187,7 @@ jobs:
       - uses: dfuchss/actions/tauri-setup@main
         with:
           cache-key: ${{ inputs.debug && 'debug-' || '' }}${{ matrix.arch }}-unknown-linux-gnu
+          debug: ${{ inputs.debug }}
           tauri-cli: 'true'
           linux-packages: 'true'
           # patchelf and file are run by linuxdeploy while building the AppImage.
@@ -245,6 +247,7 @@ jobs:
       - uses: dfuchss/actions/tauri-setup@main
         with:
           cache-key: ${{ inputs.debug && 'debug-' || '' }}x86_64-pc-windows-msvc
+          debug: ${{ inputs.debug }}
           targets: x86_64-pc-windows-msvc
           tauri-cli: 'true'
       # Only the executable: the apps ship on Windows as one portable file.

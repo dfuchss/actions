@@ -18,6 +18,9 @@ inputs:
   extra-packages:
     description: Extra space separated apt packages to install with the Linux system packages.
     default: ''
+  debug:
+    description: The job makes debug builds; the UI, which Tauri always builds with the release profile, then skips LTO ("true" or "false").
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -42,9 +45,19 @@ runs:
           rustup target add ${EXTRA_TARGETS}
         fi
         rustc --version
+    # Before the cache: CARGO_* variables are part of its key. In a debug build only the UI uses the release profile.
+    - name: Build the UI without LTO
+      if: inputs.debug == 'true'
+      shell: bash
+      run: |
+        echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+        echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         key: ${{ inputs.cache-key }}
+        # Only the default branch saves: other branches and tags cannot read each other's caches, and their copies
+        # would push those of the default branch out of the repository's 10 GB.
+        save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     # install-action 2.91.0 or newer: older ones call unzip, which newer Windows runner images lack.
     - name: Install Trunk
       uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
