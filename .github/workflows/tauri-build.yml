@@ -1,6 +1,6 @@
 name: Tauri build
 
-# Builds unsigned macOS bundles for Apple silicon and Intel, Linux AppImages and plain binaries for x86_64 and
+# Builds ad-hoc signed macOS bundles for Apple silicon and Intel, Linux AppImages and plain binaries for x86_64 and
 # aarch64 and a Windows x86_64 executable of a Tauri app.
 #
 # - debug: debug builds with a "-debug" suffix, kept for two weeks as workflow artifacts; never published.
@@ -125,6 +125,18 @@ jobs:
       - name: Build the app bundle
         working-directory: ${{ inputs.app-dir }}
         run: cargo tauri build ${{ inputs.debug && '--debug' || '' }} --target ${{ matrix.target }} --bundles app
+      # Without a signing identity the linker signs only the program, not the bundle around it, and macOS may call
+      # such a download damaged. A bundle that the app's own configuration signed is left as it is.
+      - name: Sign the bundle ad hoc
+        env:
+          APP_NAME: ${{ inputs.app-name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          app="target/${TARGET}/${PROFILE}/bundle/macos/${APP_NAME}.app"
+          if ! codesign --verify --deep --strict "$app"; then
+            codesign --force --deep --sign - "$app"
+            codesign --verify --deep --strict "$app"
+          fi
       - name: Check and zip the bundle
         env:
           APP_NAME: ${{ inputs.app-name }}
