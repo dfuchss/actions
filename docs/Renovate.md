@@ -11,3 +11,5 @@ Shared [Renovate](https://docs.renovatebot.com) presets. A repository extends on
   "extends": ["local><<REPO>>:renovate-preset"]
 }
 ```
+
+Security updates do not wait the 7 days. Renovate finds them in the OSV database (direct dependencies) and in the repository's Dependabot alerts (also indirect ones), so turn on the alerts in every new repository: `gh api -X PUT repos/<owner>/<repo>/vulnerability-alerts`. Leave Dependabot's own security updates off.
