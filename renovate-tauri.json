@@ -1,0 +1,13 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "The shared defaults plus the rules for Tauri apps; use with \"extends\": [\"local>dfuchss/actions:renovate-tauri\"]",
+  "extends": ["local>dfuchss/actions:renovate-preset"],
+  "packageRules": [
+    {
+      "description": "The Linux runners stay on the oldest supported Ubuntu LTS: the AppImage needs at least the build machine's glibc",
+      "matchDatasources": ["github-runners"],
+      "matchDepNames": ["ubuntu"],
+      "enabled": false
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Shared Renovate defaults for the repositories of dfuchss and foxhutch; use with \"extends\": [\"local>dfuchss/actions:renovate-preset\"]",
+  "extends": ["config:recommended"],
+  "minimumReleaseAge": "7 days",
+  "packageRules": [
+    {
+      "description": "Automerge non-major updates",
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "Bump all kotlinx-serialization artifacts together",
+      "matchPackageNames": ["/^org\\.jetbrains\\.kotlinx:kotlinx-serialization/"],
+      "groupName": "kotlinx-serialization"
+    }
+  ]
+}
