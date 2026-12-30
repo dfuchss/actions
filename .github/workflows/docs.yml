@@ -2,7 +2,8 @@ name: Documentation
 
 # Mirrors docs/ into the repository's GitHub wiki: Home.md is the start page, _Sidebar.md the navigation. The wiki's
 # own content is replaced on every run, so edit the pages in docs/. Links to the repository use the placeholder
-# <<REPO>>. Needs the secret PAT_TOKEN (callers pass it with "secrets: inherit").
+# <<REPO>>. Needs the secret PAT (callers pass it with "secrets: inherit").
+# PAT_TOKEN is only there until atrium, hermod, prism and actions have the secret PAT.
 on:
   push:
     branches:
@@ -13,9 +14,12 @@ on:
   workflow_dispatch:
   workflow_call:
     secrets:
-      PAT_TOKEN:
+      PAT:
         description: Personal access token that can push to the wiki.
-        required: true
+        required: false
+      PAT_TOKEN:
+        description: Old name of PAT.
+        required: false
 
 permissions:
   contents: read
@@ -31,7 +35,7 @@ jobs:
         with:
           repository: ${{ github.repository }}.wiki
           path: wiki
-          token: ${{ secrets.PAT_TOKEN }}
+          token: ${{ secrets.PAT || secrets.PAT_TOKEN }}
       - name: Replace the wiki pages
         run: |
           find wiki -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +

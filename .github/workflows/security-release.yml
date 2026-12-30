@@ -1,0 +1,52 @@
+name: Security release
+
+# Publishes one patch release for the security updates Renovate merged since the latest release, or opens an issue if
+# that is not safe. See docs/Security-Releases.md.
+on:
+  workflow_call:
+    inputs:
+      kind:
+        description: 'How the project is released: "tauri" or "maven".'
+        type: string
+        required: true
+      dry-run:
+        description: Only show what would happen.
+        type: boolean
+        default: false
+    secrets:
+      PAT:
+        description: Personal access token that can push to the default branch (Tauri only).
+        required: false
+
+# No permissions here: a called workflow cannot raise those of its caller, and the two kinds need different ones.
+jobs:
+  security-release:
+    name: Release merged security updates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: security-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dfuchss/actions
+          ref: main
+          path: actions
+          persist-credentials: false
+      - name: Release the security updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAT: ${{ secrets.PAT }}
+          KIND: ${{ inputs.kind }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          arguments=(--repo "${GITHUB_REPOSITORY}" --kind "${KIND}" --directory project)
+          if [ "${DRY_RUN}" = true ]; then arguments+=(--dry-run); fi
+          python3 actions/scripts/security-release.py "${arguments[@]}"

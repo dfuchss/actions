@@ -17,7 +17,7 @@ jobs:
 ```
 
 ## docs.yml
-Mirror `docs/` into the repository's GitHub wiki (`Home.md` is the start page, `_Sidebar.md` the navigation). The wiki's content is replaced on every run; links to the repository use the placeholder `<<REPO>>`. Needs the secret `PAT_TOKEN` (a personal access token that can push to the wiki), and the wiki must be initialised once by creating a first page.
+Mirror `docs/` into the repository's GitHub wiki (`Home.md` is the start page, `_Sidebar.md` the navigation). The wiki's content is replaced on every run; links to the repository use the placeholder `<<REPO>>`. Needs the secret `PAT` (a personal access token that can push to the wiki), and the wiki must be initialised once by creating a first page.
 
 ```yml
 name: docs
