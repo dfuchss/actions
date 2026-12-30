@@ -446,7 +446,7 @@ def report(text):
             file.write(text + "\n\n")
 
 
-def open_or_update_issue(repository, body, dry_run):
+def open_or_update_issue(repository, assignees, body, dry_run):
     issue = find_issue(repository)
     if issue and issue["body"].replace("\r\n", "\n").strip() == body.strip():
         report(f"Issue #{issue['number']} is up to date.")
@@ -458,7 +458,7 @@ def open_or_update_issue(repository, body, dry_run):
     if issue:
         gh_send("PATCH", f"repos/{repository}/issues/{issue['number']}", {"body": body})
     else:
-        gh_send("POST", f"repos/{repository}/issues", {"title": ISSUE_TITLE, "body": body})
+        gh_send("POST", f"repos/{repository}/issues", {"title": ISSUE_TITLE, "body": body, "assignees": assignees})
 
 
 def close_issue(repository, comment, dry_run):
@@ -497,7 +497,8 @@ def release_tauri(repository, checkout, branch, head, old_version, fixes, dry_ru
 
 
 def security_release(repository, kind, checkout, dry_run):
-    branch = gh_get(f"repos/{repository}")["default_branch"]
+    project = gh_get(f"repos/{repository}")
+    branch = project["default_branch"]
     head = git(checkout, "rev-parse", "HEAD").strip()
     try:
         base_tag = gh_get(f"repos/{repository}/releases/latest")["tag_name"]
@@ -528,7 +529,9 @@ def security_release(repository, kind, checkout, dry_run):
         reasons = own_work_reasons(commits, None)
 
     if reasons:
-        open_or_update_issue(repository, issue_body(fixes, reasons), dry_run)
+        # Issues cannot be assigned to an organization.
+        assignees = [project["owner"]["login"]] if project["owner"]["type"] == "User" else []
+        open_or_update_issue(repository, assignees, issue_body(fixes, reasons), dry_run)
     elif kind == "tauri":
         release_tauri(repository, checkout, branch, head, version, fixes, dry_run)
     else:

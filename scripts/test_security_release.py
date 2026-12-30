@@ -2,6 +2,7 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 script = Path(__file__).with_name("security-release.py")
 specification = importlib.util.spec_from_file_location("security_release", script)
@@ -180,6 +181,25 @@ class IssueTest(unittest.TestCase):
         reasons = release.own_work_reasons([commit()] * 25, None)
         self.assertEqual(len(reasons), release.LISTED_COMMITS + 1)
         self.assertEqual(reasons[-1], "... and 5 more commits")
+
+    def sent_requests(self, existing_issue):
+        with (
+            mock.patch.object(release, "find_issue", return_value=existing_issue),
+            mock.patch.object(release, "gh_send") as send,
+            mock.patch.object(release, "report"),
+        ):
+            release.open_or_update_issue("dfuchss/hermod", ["dfuchss"], "new text", dry_run=False)
+        return [call.args for call in send.call_args_list]
+
+    def test_new_issue_is_assigned(self):
+        ((method, path, payload),) = self.sent_requests(None)
+        self.assertEqual((method, path), ("POST", "repos/dfuchss/hermod/issues"))
+        self.assertEqual(payload["assignees"], ["dfuchss"])
+
+    def test_open_issue_is_updated_and_keeps_its_assignees(self):
+        requests = self.sent_requests({"number": 24, "body": "old text"})
+        self.assertEqual(requests, [("PATCH", "repos/dfuchss/hermod/issues/24", {"body": "new text"})])
+        self.assertEqual(self.sent_requests({"number": 24, "body": "new text"}), [])
 
 
 if __name__ == "__main__":
